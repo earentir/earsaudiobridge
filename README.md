@@ -18,6 +18,16 @@ Stream source, compression, levels (remote playback plus local PipeWire/Pulse si
 
 Playback volume, stream stats, and settings (output/input devices, latency, playback and mic return).
 
+## Desktop panel
+
+`earsaudiobridge-gui` is a separate program. The client and server stay headless services. The panel polls whichever dashboard is in `gui.yaml` (`target`, default `http://127.0.0.1:4680`) and shows **Stats** and **Settings**. A client dashboard gets playback, mic, clock, devices, and the audio-server test. A server dashboard gets capture, compression, stream gain, and host faders. The panel does not open the audio stream.
+
+```
+./earsaudiobridge-gui --config gui.yaml
+```
+
+The window is a fixed frameless panel: drag the top strip, Minimize, and Close. Close and a click outside the panel hide it. Quit is on the tray menu. On Wayland, gogpu 0.54 leaves Show and Hide as compositor no-ops, so the panel stays mapped there. X11, Windows, and macOS hide it.
+
 ## Platform / backend matrix
 
 The whole project is pure Go — no cgo on any platform, so `GOOS=windows go build` and `GOOS=darwin go build` work from any machine with just the Go toolchain.
@@ -64,10 +74,10 @@ Nothing spawns audio CLI tools. The only optional subprocess is opening the web 
 ```
 make            # all platforms into builds/
 # or
-go build ./cmd/earsaudiobridge-server ./cmd/earsaudiobridge-client
+go build ./cmd/earsaudiobridge-server ./cmd/earsaudiobridge-client ./cmd/earsaudiobridge-gui
 ```
 
-Cross-builds from Linux: `GOOS=windows go build ./cmd/...` and `GOOS=darwin GOARCH=arm64 go build ./cmd/earsaudiobridge-client` — no extra toolchain.
+Cross-builds from Linux: `GOOS=windows go build ./cmd/...` and `GOOS=darwin GOARCH=arm64 go build ./cmd/earsaudiobridge-client ./cmd/earsaudiobridge-gui` — no extra toolchain. The panel is built for the same platforms as the client, including macOS. The server is still omitted on macOS.
 
 ## Configuration
 
@@ -274,7 +284,7 @@ The client also serves a web UI on **127.0.0.1:4680** by default (`web.listen` i
 | Output | apps → virtual sink → backend capture (pulse monitor / WASAPI loopback) → optional Opus/FLAC encode → 20 ms frames over TCP → client decode → playback |
 | Mic | client mic capture → TCP → server plays into virtual mic sink (pulse / native device) → any app sees it as input |
 
-Framing is `[type:1][len:4 BE][payload]`; the server announces rate/channels in a hello frame and clients follow it. Slow clients drop frames instead of building latency.
+The stream and control-plane spec is [protocol.md](protocol.md): last-release **ABR1** (tag v0.1.114.0.1.148), new family **EAB1**, and four versions (protocol integer, server, client, GUI). GUI never speaks the stream; it polls HTTP :4680. Slow clients drop frames instead of building latency.
 
 ## Verified vs untested
 

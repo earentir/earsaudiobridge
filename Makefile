@@ -25,30 +25,35 @@ binpath        = $(if $(filter linux/amd64,$(2)),$(BINDIR)/$(1),$(if $(filter wi
 
 CLIENT_BINS := $(foreach p,$(CLIENT_PLATFORMS),$(call binpath,earsaudiobridge-client,$(p)))
 SERVER_BINS := $(foreach p,$(SERVER_PLATFORMS),$(call binpath,earsaudiobridge-server,$(p)))
+GUI_BINS    := $(foreach p,$(CLIENT_PLATFORMS),$(call binpath,earsaudiobridge-gui,$(p)))
 
-.PHONY: all clients servers host linux windows darwin vet tidy checksums run-server run-client clean help FORCE
+.PHONY: all clients servers gui host linux windows darwin vet tidy checksums run-server run-client run-gui clean help FORCE
 
-all: clients servers ## Build everything (default)
+all: clients servers gui ## Build everything (default)
 
 clients: $(CLIENT_BINS) ## Build all clients
 
 servers: $(SERVER_BINS) ## Build all servers
 
-linux: $(BINDIR)/earsaudiobridge-server $(BINDIR)/earsaudiobridge-client \
-       $(BINDIR)/earsaudiobridge-server_linux_arm64 $(BINDIR)/earsaudiobridge-client_linux_arm64 ## Build all Linux binaries
+gui: $(GUI_BINS) ## Build the desktop panel for every client platform
 
-windows: $(BINDIR)/earsaudiobridge-server.exe $(BINDIR)/earsaudiobridge-client.exe ## Build all Windows binaries
+linux: $(BINDIR)/earsaudiobridge-server $(BINDIR)/earsaudiobridge-client $(BINDIR)/earsaudiobridge-gui \
+       $(BINDIR)/earsaudiobridge-server_linux_arm64 $(BINDIR)/earsaudiobridge-client_linux_arm64 \
+       $(BINDIR)/earsaudiobridge-gui_linux_arm64 ## Build all Linux binaries
 
-darwin: $(BINDIR)/earsaudiobridge-client_darwin_amd64 $(BINDIR)/earsaudiobridge-client_darwin_arm64 ## Build all macOS binaries
+windows: $(BINDIR)/earsaudiobridge-server.exe $(BINDIR)/earsaudiobridge-client.exe $(BINDIR)/earsaudiobridge-gui.exe ## Build all Windows binaries
+
+darwin: $(BINDIR)/earsaudiobridge-client_darwin_amd64 $(BINDIR)/earsaudiobridge-client_darwin_arm64 \
+        $(BINDIR)/earsaudiobridge-gui_darwin_amd64 $(BINDIR)/earsaudiobridge-gui_darwin_arm64 ## Build all macOS binaries
 
 ifeq ($(HOSTOS)/$(HOSTARCH),linux/amd64)
-host: $(BINDIR)/earsaudiobridge-client $(BINDIR)/earsaudiobridge-server ## Build client+server for this machine only
+host: $(BINDIR)/earsaudiobridge-client $(BINDIR)/earsaudiobridge-server $(BINDIR)/earsaudiobridge-gui ## Build client, server, and panel for this machine
 else ifeq ($(HOSTOS)/$(HOSTARCH),windows/amd64)
-host: $(BINDIR)/earsaudiobridge-client.exe $(BINDIR)/earsaudiobridge-server.exe
+host: $(BINDIR)/earsaudiobridge-client.exe $(BINDIR)/earsaudiobridge-server.exe $(BINDIR)/earsaudiobridge-gui.exe
 else ifeq ($(HOSTOS),darwin)
-host: $(call binpath,earsaudiobridge-client,$(HOSTOS)/$(HOSTARCH))
+host: $(call binpath,earsaudiobridge-client,$(HOSTOS)/$(HOSTARCH)) $(call binpath,earsaudiobridge-gui,$(HOSTOS)/$(HOSTARCH))
 else
-host: $(call binpath,earsaudiobridge-client,$(HOSTOS)/$(HOSTARCH)) $(call binpath,earsaudiobridge-server,$(HOSTOS)/$(HOSTARCH))
+host: $(call binpath,earsaudiobridge-client,$(HOSTOS)/$(HOSTARCH)) $(call binpath,earsaudiobridge-server,$(HOSTOS)/$(HOSTARCH)) $(call binpath,earsaudiobridge-gui,$(HOSTOS)/$(HOSTARCH))
 endif
 
 # Primary linux/amd64 artifacts
@@ -60,6 +65,10 @@ $(BINDIR)/earsaudiobridge-client: FORCE
 	@mkdir -p $(BINDIR)
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build $(BUILDFLAGS) -ldflags '$(LDFLAGS)' -o $@ ./cmd/earsaudiobridge-client
 
+$(BINDIR)/earsaudiobridge-gui: FORCE
+	@mkdir -p $(BINDIR)
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build $(BUILDFLAGS) -ldflags '$(LDFLAGS)' -o $@ ./cmd/earsaudiobridge-gui
+
 # Primary windows/amd64 artifacts
 $(BINDIR)/earsaudiobridge-server.exe: FORCE
 	@mkdir -p $(BINDIR)
@@ -68,6 +77,10 @@ $(BINDIR)/earsaudiobridge-server.exe: FORCE
 $(BINDIR)/earsaudiobridge-client.exe: FORCE
 	@mkdir -p $(BINDIR)
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) build $(BUILDFLAGS) -ldflags '$(LDFLAGS_WINDOWS)' -o $@ ./cmd/earsaudiobridge-client
+
+$(BINDIR)/earsaudiobridge-gui.exe: FORCE
+	@mkdir -p $(BINDIR)
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) build $(BUILDFLAGS) -ldflags '$(LDFLAGS_WINDOWS)' -o $@ ./cmd/earsaudiobridge-gui
 
 # Other platforms: builds/<cmd>_<os>_<arch>[.exe]
 $(BINDIR)/%: FORCE
@@ -92,6 +105,9 @@ run-server: ## Run the server from source (CONFIG=server.yaml)
 
 run-client: ## Run the client from source (CONFIG=client.yaml)
 	CGO_ENABLED=0 $(GO) run ./cmd/earsaudiobridge-client --config $(or $(CONFIG),client.yaml)
+
+run-gui: ## Run the desktop panel from source (CONFIG=gui.yaml)
+	CGO_ENABLED=0 $(GO) run ./cmd/earsaudiobridge-gui --config $(or $(CONFIG),gui.yaml)
 
 clean: ## Remove builds/
 	rm -rf $(BINDIR)
