@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/earentir/audiobridge/internal/config"
+
 	"github.com/earentir/audiobridge/internal/audio"
 	"github.com/earentir/audiobridge/internal/audio/pick"
 	"github.com/earentir/audiobridge/internal/procmon"
@@ -57,6 +59,8 @@ type clientStatsResponse struct {
 	Compression     compressionView   `json:"compression"`
 	PlaybackEnabled bool              `json:"playback_enabled"`
 	MicEnabled      bool              `json:"mic_enabled"`
+	PeerApp         string            `json:"peer_app,omitempty"`
+	PeerProtocol    int               `json:"peer_protocol,omitempty"`
 	Stats           clientStreamStats `json:"stats"`
 }
 
@@ -77,6 +81,8 @@ type stateResponse struct {
 	MicFormat            string            `json:"mic_format"`
 	CodecName            string            `json:"codec_name"`
 	CodecKbps            int               `json:"codec_kbps"`
+	PeerApp              string            `json:"peer_app,omitempty"`
+	PeerProtocol         int               `json:"peer_protocol,omitempty"`
 	PlaybackEnabled      bool              `json:"playback_enabled"`
 	MicEnabled           bool              `json:"mic_enabled"`
 	PlaybackDevice       string            `json:"playback_device"`
@@ -153,6 +159,8 @@ func (a *App) apiStats(w http.ResponseWriter, r *http.Request) {
 		},
 		PlaybackEnabled: a.cfg.Playback.Enabled,
 		MicEnabled:      a.cfg.Mic.Enabled,
+		PeerApp:         a.peerApp,
+		PeerProtocol:    a.peerProtocol,
 		Stats:           a.streamStatsLocked(),
 	}
 	a.mu.RUnlock()
@@ -208,18 +216,30 @@ func netSnapshot(n *stats.NetTiming) stats.NetSnapshot {
 
 func (a *App) apiSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		PlaybackEnabled *bool  `json:"playback_enabled"`
-		MicEnabled      *bool  `json:"mic_enabled"`
-		PlaybackDevice  string `json:"playback_device"`
-		MicDevice       string `json:"mic_device"`
-		LatencyMS       *int   `json:"latency_ms"`
+		Server          *string `json:"server"`
+		PlaybackEnabled *bool   `json:"playback_enabled"`
+		MicEnabled      *bool   `json:"mic_enabled"`
+		PlaybackDevice  string  `json:"playback_device"`
+		MicDevice       string  `json:"mic_device"`
+		LatencyMS       *int    `json:"latency_ms"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
+	if req.Server != nil {
+		if err := config.ParseHostPort(*req.Server); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+
 	a.mu.Lock()
+	prev := *a.cfg
+	if req.Server != nil {
+		a.cfg.Server = *req.Server
+	}
 	if req.PlaybackEnabled != nil {
 		a.cfg.Playback.Enabled = *req.PlaybackEnabled
 	}
@@ -232,12 +252,14 @@ func (a *App) apiSettings(w http.ResponseWriter, r *http.Request) {
 		a.cfg.Playback.LatencyMS = *req.LatencyMS
 	}
 	if !a.cfg.Playback.Enabled && !a.cfg.Mic.Enabled {
+		*a.cfg = prev
 		a.mu.Unlock()
 		http.Error(w, "enable playback and/or mic", http.StatusBadRequest)
 		return
 	}
 	a.mu.Unlock()
 
+	a.Persist()
 	a.triggerReconnect()
 	writeJSON(w, map[string]bool{"ok": true})
 }
@@ -261,6 +283,7 @@ func (a *App) apiPlaybackGain(w http.ResponseWriter, r *http.Request) {
 	if req.Mute != nil {
 		a.SetPlaybackMuted(*req.Mute)
 	}
+	a.schedulePersist()
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -283,6 +306,7 @@ func (a *App) apiMicGain(w http.ResponseWriter, r *http.Request) {
 	if req.Mute != nil {
 		a.SetMicMuted(*req.Mute)
 	}
+	a.schedulePersist()
 	writeJSON(w, map[string]bool{"ok": true})
 }
 

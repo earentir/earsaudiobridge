@@ -47,6 +47,8 @@ type App struct {
 
 	clockOffsetNS int64
 	clock         proto.ClockView
+	peerApp       string
+	peerProtocol  int
 
 	gainMu        sync.RWMutex
 	playbackGain  float64
@@ -58,6 +60,10 @@ type App struct {
 	reconnect     chan struct{}
 
 	version string
+	cfgPath string
+
+	persistMu   sync.Mutex
+	persistStop *time.Timer
 }
 
 // Run loads config and runs until interrupted.
@@ -75,6 +81,7 @@ func Run(cfgPath, version string, withTray bool) error {
 
 	app := &App{
 		cfg:           cfg,
+		cfgPath:       cfgPath,
 		reconnect:     make(chan struct{}, 1),
 		proc:          procmon.New(),
 		version:       version,
@@ -177,6 +184,8 @@ func (a *App) runSession(ctx context.Context) error {
 	a.mu.Lock()
 	a.clock = proto.ClockView{}
 	a.clockOffsetNS = 0
+	a.peerApp = ""
+	a.peerProtocol = 0
 	a.mu.Unlock()
 
 	var flags byte
@@ -203,34 +212,41 @@ func (a *App) runSession(ctx context.Context) error {
 	if err := json.Unmarshal(payload, &hello); err != nil {
 		return fmt.Errorf("hello: %w", err)
 	}
-	if hello.Time != nil {
-		offsetNS, rttNS := proto.ComputeClockSync(
-			hello.Time.ClientSendNS,
-			hello.Time.ServerRecvNS,
-			hello.Time.ServerSendNS,
-			t3.UnixNano(),
-		)
-		clock := proto.ClockViewFromSync(
-			hello.Time.ClientSendNS,
-			hello.Time.ServerRecvNS,
-			hello.Time.ServerSendNS,
-			t3.UnixNano(),
-			offsetNS,
-			rttNS,
-		)
-		a.mu.Lock()
-		a.clockOffsetNS = offsetNS
-		a.clock = clock
-		a.mu.Unlock()
-		log.Printf("clock sync: offset %+.1f ms, RTT %.1f ms", clock.OffsetMS, clock.RTTMS)
+	if err := proto.Compatible(hello.Protocol, hello.ProtocolMin); err != nil {
+		return err
+	}
+	if hello.Time == nil {
+		return fmt.Errorf("hello: missing time sync")
+	}
+	offsetNS, rttNS := proto.ComputeClockSync(
+		hello.Time.ClientSendNS,
+		hello.Time.ServerRecvNS,
+		hello.Time.ServerSendNS,
+		t3.UnixNano(),
+	)
+	clock := proto.ClockViewFromSync(
+		hello.Time.ClientSendNS,
+		hello.Time.ServerRecvNS,
+		hello.Time.ServerSendNS,
+		t3.UnixNano(),
+		offsetNS,
+		rttNS,
+	)
+	a.mu.Lock()
+	a.clockOffsetNS = offsetNS
+	a.clock = clock
+	a.peerApp = hello.App
+	a.peerProtocol = hello.Protocol
+	a.mu.Unlock()
+	log.Printf("clock sync: offset %+.1f ms, RTT %.1f ms, server app %s proto %d",
+		clock.OffsetMS, clock.RTTMS, hello.App, hello.Protocol)
 
-		ack, err := json.Marshal(proto.TimeAck{ClientRecvNS: t3.UnixNano()})
-		if err != nil {
-			return err
-		}
-		if err := proto.WriteFrame(conn, proto.TypeTimeSync, ack); err != nil {
-			return err
-		}
+	ack, err := json.Marshal(proto.NewTimeAck(a.version, t3))
+	if err != nil {
+		return err
+	}
+	if err := proto.WriteFrame(conn, proto.TypeTimeSync, ack); err != nil {
+		return err
 	}
 	a.mu.Lock()
 	a.audioFormat = formatLabel(hello.Audio.Rate, hello.Audio.Channels)
@@ -371,6 +387,31 @@ func newStreamCodec(hello proto.Hello) (codec.Codec, error) {
 	}, audio.Format{Rate: hello.Audio.Rate, Channels: hello.Audio.Channels})
 }
 
+// Persist writes the current client config.
+func (a *App) Persist() {
+	a.mu.Lock()
+	a.gainMu.Lock()
+	snap := *a.cfg
+	path := a.cfgPath
+	a.gainMu.Unlock()
+	a.mu.Unlock()
+	if path == "" {
+		return
+	}
+	if err := config.SaveClient(path, &snap); err != nil {
+		log.Printf("save client config: %v", err)
+	}
+}
+
+func (a *App) schedulePersist() {
+	a.persistMu.Lock()
+	defer a.persistMu.Unlock()
+	if a.persistStop != nil {
+		a.persistStop.Stop()
+	}
+	a.persistStop = time.AfterFunc(300*time.Millisecond, a.Persist)
+}
+
 func (a *App) SetPlaybackGain(percent int) {
 	if percent < 0 {
 		percent = 0
@@ -492,6 +533,8 @@ func (a *App) snapshot() stateResponse {
 		MicFormat:       a.micFormat,
 		CodecName:       a.codecName,
 		CodecKbps:       a.codecKbps,
+		PeerApp:         a.peerApp,
+		PeerProtocol:    a.peerProtocol,
 		PlaybackEnabled: playbackEnabled,
 		MicEnabled:      micEnabled,
 		PlaybackDevice:  playbackDev,

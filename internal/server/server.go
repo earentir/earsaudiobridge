@@ -53,6 +53,10 @@ type Server struct {
 	streamMuted bool
 
 	version string
+
+	cfgPath     string
+	persistMu   sync.Mutex
+	persistStop *time.Timer
 }
 
 type client struct {
@@ -68,6 +72,8 @@ type client struct {
 	queuePeak     int
 	clockOffsetNS int64 // server minus client
 	clock         proto.ClockView
+	protocol      int
+	app           string
 }
 
 // New creates a server for the given config and backend.
@@ -83,6 +89,36 @@ func New(cfg *config.ServerConfig, sys audio.System, version string) *Server {
 		version:     version,
 		micNet:      stats.NewNetTiming(frameMS * time.Millisecond),
 	}
+}
+
+// SetConfigPath records where dashboard edits are written back.
+func (s *Server) SetConfigPath(path string) { s.cfgPath = path }
+
+// Persist writes the current config. Device mixer changes are not stored.
+func (s *Server) Persist() {
+	s.capMu.Lock()
+	s.codecMu.RLock()
+	s.gainMu.RLock()
+	snap := *s.cfg
+	path := s.cfgPath
+	s.gainMu.RUnlock()
+	s.codecMu.RUnlock()
+	s.capMu.Unlock()
+	if path == "" {
+		return
+	}
+	if err := config.SaveServer(path, &snap); err != nil {
+		log.Printf("save server config: %v", err)
+	}
+}
+
+func (s *Server) schedulePersist() {
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	if s.persistStop != nil {
+		s.persistStop.Stop()
+	}
+	s.persistStop = time.AfterFunc(300*time.Millisecond, s.Persist)
 }
 
 // Backend returns the active backend name.
@@ -152,9 +188,13 @@ func (s *Server) hello() proto.Hello {
 	info := s.streamCodec.Info()
 	s.codecMu.RUnlock()
 	return proto.Hello{
-		Audio: proto.Format{Rate: s.cfg.Audio.SampleRate, Channels: s.cfg.Audio.Channels},
-		Mic:   proto.Format{Rate: s.cfg.Mic.SampleRate, Channels: s.cfg.Mic.Channels},
-		Codec: proto.CodecInfo{Name: info.Name, BitrateKbps: info.BitrateKbps},
+		Protocol:    proto.Protocol,
+		ProtocolMin: proto.ProtocolMin,
+		App:         s.version,
+		Role:        "server",
+		Audio:       proto.Format{Rate: s.cfg.Audio.SampleRate, Channels: s.cfg.Audio.Channels},
+		Mic:         proto.Format{Rate: s.cfg.Mic.SampleRate, Channels: s.cfg.Mic.Channels},
+		Codec:       proto.CodecInfo{Name: info.Name, BitrateKbps: info.BitrateKbps},
 	}
 }
 
@@ -401,6 +441,8 @@ type clientStats struct {
 	MicNet       stats.NetSnapshot `json:"mic_net,omitempty"`
 	Clock        proto.ClockView   `json:"clock,omitempty"`
 	Stream       stats.Snapshot    `json:"stream"`
+	App          string            `json:"app,omitempty"`
+	Protocol     int               `json:"protocol,omitempty"`
 }
 
 // StreamStats holds server-side audio counters for the web UI.
@@ -448,6 +490,8 @@ func (s *Server) Stats() StreamStats {
 			MicNet:       micNetSnapshot(c.micNet),
 			Clock:        c.liveClock(),
 			Stream:       snap,
+			App:          c.app,
+			Protocol:     c.protocol,
 		})
 	}
 	s.mu.Unlock()
@@ -575,10 +619,17 @@ func (s *Server) handle(conn net.Conn) {
 	if err := json.Unmarshal(tSyncPayload, &ack); err != nil {
 		return
 	}
+	if ack.ClientRecvNS == 0 {
+		return
+	}
+	if err := proto.Compatible(ack.Protocol, ack.ProtocolMin); err != nil {
+		log.Printf("client %s: %v", conn.RemoteAddr(), err)
+		return
+	}
 	offsetNS, rttNS := proto.ComputeClockSync(t0, t1.UnixNano(), t2.UnixNano(), ack.ClientRecvNS)
 	clock := proto.ClockViewFromSync(t0, t1.UnixNano(), t2.UnixNano(), ack.ClientRecvNS, offsetNS, rttNS)
-	log.Printf("client %s clock sync: offset %+.1f ms, RTT %.1f ms",
-		conn.RemoteAddr(), clock.OffsetMS, clock.RTTMS)
+	log.Printf("client %s clock sync: offset %+.1f ms, RTT %.1f ms, app %s proto %d",
+		conn.RemoteAddr(), clock.OffsetMS, clock.RTTMS, ack.App, ack.Protocol)
 
 	c := &client{
 		conn:          conn,
@@ -588,6 +639,8 @@ func (s *Server) handle(conn net.Conn) {
 		connectedAt:   time.Now(),
 		clockOffsetNS: offsetNS,
 		clock:         clock,
+		protocol:      ack.Protocol,
+		app:           ack.App,
 	}
 	if c.sendsMic {
 		c.micNet = stats.NewNetTiming(frameMS * time.Millisecond)

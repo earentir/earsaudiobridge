@@ -51,6 +51,7 @@ func run(cfgPath string) error {
 	log.Printf("audio backend: %s", sys.Name())
 
 	srv := server.New(cfg, sys, appVersion)
+	srv.SetConfigPath(cfgPath)
 	if err := srv.Setup(); err != nil {
 		return err
 	}

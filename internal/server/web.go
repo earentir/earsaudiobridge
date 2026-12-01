@@ -24,6 +24,7 @@ type webPollView struct {
 }
 
 type stateResponse struct {
+	Role            string           `json:"role"`
 	Version         string           `json:"version"`
 	Backend         string           `json:"backend"`
 	CaptureTargets  []string         `json:"capture_targets"`
@@ -116,6 +117,7 @@ func (s *Server) apiState(w http.ResponseWriter, r *http.Request) {
 	}
 	comp := s.Compression()
 	writeJSON(w, stateResponse{
+		Role:            "server",
 		Version:         s.version,
 		Backend:         s.sys.Name(),
 		CaptureTargets:  s.captureTargets(sinks, sources),
@@ -225,6 +227,7 @@ func (s *Server) apiStreamGain(w http.ResponseWriter, r *http.Request) {
 	if req.Mute != nil {
 		s.SetStreamMuted(*req.Mute)
 	}
+	s.schedulePersist()
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -255,6 +258,7 @@ func (s *Server) apiCapture(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, err)
 		return
 	}
+	s.Persist()
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -273,6 +277,7 @@ func (s *Server) apiCompression(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, err)
 		return
 	}
+	s.Persist()
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
