@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"os"
 
 	"gopkg.in/yaml.v3"
@@ -212,6 +213,35 @@ func load(path string, out any) error {
 	}
 	if err := yaml.Unmarshal(data, out); err != nil {
 		return fmt.Errorf("config %s: %w", path, err)
+	}
+	return nil
+}
+
+// ParseHostPort checks that addr is host:port. IPv6 addresses must use brackets.
+func ParseHostPort(addr string) error {
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		return fmt.Errorf("config: address %q: %w", addr, err)
+	}
+	return nil
+}
+
+// SaveServer writes a server config. Comments in an existing file are not kept.
+func SaveServer(path string, c *ServerConfig) error {
+	return save(path, c)
+}
+
+// SaveClient writes a client config. Comments in an existing file are not kept.
+func SaveClient(path string, c *ClientConfig) error {
+	return save(path, c)
+}
+
+func save(path string, c any) error {
+	data, err := yaml.Marshal(c)
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		return fmt.Errorf("config: %w", err)
 	}
 	return nil
 }
