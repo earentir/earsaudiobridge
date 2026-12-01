@@ -1,6 +1,14 @@
 # EarsAudioBridge Makefile
-# `make` builds every client and server for all supported platforms into builds/.
+#
+#   make                 this OS/arch, server + client + gui
+#   make windows         that OS, all components (linux also builds amd64 + arm64)
+#   make gui             this OS/arch, gui only
+#   make windows gui     that OS, that component only
+#   make linux server    Linux servers (amd64 + arm64)
+#   make all             every platform
+#
 # All builds are CGO_ENABLED=0; -j works (targets are real files).
+# OS and component names on the command line are combined (order does not matter).
 
 GO         ?= go
 BINDIR     ?= builds
@@ -14,47 +22,49 @@ HOSTARCH := $(shell $(GO) env GOARCH)
 # Client runs everywhere; server has no macOS runtime support so it is not built there.
 CLIENT_PLATFORMS ?= linux/amd64 linux/arm64 windows/amd64 darwin/amd64 darwin/arm64
 SERVER_PLATFORMS ?= linux/amd64 linux/arm64 windows/amd64
+ALL_PLATFORMS    := $(sort $(CLIENT_PLATFORMS) $(SERVER_PLATFORMS))
 
 # Primary release names (no OS/arch suffix):
-#   linux/amd64  -> builds/earsaudiobridge-{server,client}
-#   windows/amd64 -> builds/earsaudiobridge-{server,client}.exe
+#   linux/amd64  -> builds/earsaudiobridge-{server,client,gui}
+#   windows/amd64 -> builds/earsaudiobridge-{server,client,gui}.exe
 # Other platforms -> builds/<cmd>_<os>_<arch>[.exe]
 exe            = $(if $(filter windows,$(1)),.exe,)
 binpath_suffix = $(BINDIR)/$(1)_$(subst /,_,$(2))$(call exe,$(firstword $(subst /, ,$(2))))
 binpath        = $(if $(filter linux/amd64,$(2)),$(BINDIR)/$(1),$(if $(filter windows/amd64,$(2)),$(BINDIR)/$(1).exe,$(call binpath_suffix,$(1),$(2))))
 
+platforms_for_comp = $(if $(filter server,$(1)),$(SERVER_PLATFORMS),$(CLIENT_PLATFORMS))
+
+OS_GOALS   := $(filter linux windows darwin,$(MAKECMDGOALS))
+COMP_GOALS := $(filter server client gui,$(MAKECMDGOALS))
+
+ifeq ($(OS_GOALS),)
+SELECTED_PLATFORMS := $(HOSTOS)/$(HOSTARCH)
+else
+SELECTED_PLATFORMS := $(foreach os,$(OS_GOALS),$(filter $(os)/%,$(ALL_PLATFORMS)))
+endif
+
+SELECTED_COMPS := $(if $(COMP_GOALS),$(COMP_GOALS),server client gui)
+
+SELECTED_BINS := $(foreach c,$(SELECTED_COMPS),$(foreach p,$(filter $(call platforms_for_comp,$(c)),$(SELECTED_PLATFORMS)),$(call binpath,earsaudiobridge-$(c),$(p))))
+
 CLIENT_BINS := $(foreach p,$(CLIENT_PLATFORMS),$(call binpath,earsaudiobridge-client,$(p)))
 SERVER_BINS := $(foreach p,$(SERVER_PLATFORMS),$(call binpath,earsaudiobridge-server,$(p)))
 GUI_BINS    := $(foreach p,$(CLIENT_PLATFORMS),$(call binpath,earsaudiobridge-gui,$(p)))
 
-.PHONY: all clients servers gui host linux windows darwin vet tidy checksums run-server run-client run-gui clean help FORCE
+.DEFAULT_GOAL := host
 
-all: clients servers gui ## Build everything (default)
+.PHONY: all host linux windows darwin server client gui clients servers vet tidy checksums run-server run-client run-gui clean help FORCE
 
-clients: $(CLIENT_BINS) ## Build all clients
+host linux windows darwin server client gui: $(SELECTED_BINS) ## Current/selected OS × component (see help)
+	@:
 
-servers: $(SERVER_BINS) ## Build all servers
+all: clients servers gui-all ## Every client, server, and panel for every platform
 
-gui: $(GUI_BINS) ## Build the desktop panel for every client platform
+clients: $(CLIENT_BINS) ## All clients, every platform
 
-linux: $(BINDIR)/earsaudiobridge-server $(BINDIR)/earsaudiobridge-client $(BINDIR)/earsaudiobridge-gui \
-       $(BINDIR)/earsaudiobridge-server_linux_arm64 $(BINDIR)/earsaudiobridge-client_linux_arm64 \
-       $(BINDIR)/earsaudiobridge-gui_linux_arm64 ## Build all Linux binaries
+servers: $(SERVER_BINS) ## All servers, every platform
 
-windows: $(BINDIR)/earsaudiobridge-server.exe $(BINDIR)/earsaudiobridge-client.exe $(BINDIR)/earsaudiobridge-gui.exe ## Build all Windows binaries
-
-darwin: $(BINDIR)/earsaudiobridge-client_darwin_amd64 $(BINDIR)/earsaudiobridge-client_darwin_arm64 \
-        $(BINDIR)/earsaudiobridge-gui_darwin_amd64 $(BINDIR)/earsaudiobridge-gui_darwin_arm64 ## Build all macOS binaries
-
-ifeq ($(HOSTOS)/$(HOSTARCH),linux/amd64)
-host: $(BINDIR)/earsaudiobridge-client $(BINDIR)/earsaudiobridge-server $(BINDIR)/earsaudiobridge-gui ## Build client, server, and panel for this machine
-else ifeq ($(HOSTOS)/$(HOSTARCH),windows/amd64)
-host: $(BINDIR)/earsaudiobridge-client.exe $(BINDIR)/earsaudiobridge-server.exe $(BINDIR)/earsaudiobridge-gui.exe
-else ifeq ($(HOSTOS),darwin)
-host: $(call binpath,earsaudiobridge-client,$(HOSTOS)/$(HOSTARCH)) $(call binpath,earsaudiobridge-gui,$(HOSTOS)/$(HOSTARCH))
-else
-host: $(call binpath,earsaudiobridge-client,$(HOSTOS)/$(HOSTARCH)) $(call binpath,earsaudiobridge-server,$(HOSTOS)/$(HOSTARCH)) $(call binpath,earsaudiobridge-gui,$(HOSTOS)/$(HOSTARCH))
-endif
+gui-all: $(GUI_BINS) ## Desktop panel for every client platform
 
 # Primary linux/amd64 artifacts
 $(BINDIR)/earsaudiobridge-server: FORCE
@@ -113,4 +123,11 @@ clean: ## Remove builds/
 	rm -rf $(BINDIR)
 
 help: ## Show this help
+	@echo "Usage:"
+	@echo "  make                     this OS/arch, server + client + gui"
+	@echo "  make linux|windows|darwin  that OS, all components"
+	@echo "  make server|client|gui   this OS/arch, that component"
+	@echo "  make windows gui         combine OS and component (any order)"
+	@echo "  make all                 every platform"
+	@echo
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | sort | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
