@@ -26,7 +26,7 @@ Playback volume, stream stats, and settings (output/input devices, latency, play
 ./earsaudiobridge-gui --config gui.yaml
 ```
 
-The window is a fixed frameless panel: drag the top strip, Minimize, and Close. Close and a click outside the panel hide it. Quit is on the tray menu. On Wayland, gogpu 0.54 leaves Show and Hide as compositor no-ops, so the panel stays mapped there. X11, Windows, and macOS hide it.
+The panel is a normal OS window (native caption buttons, Fluent light/dark from the system preference). Close hides it to the tray; Quit is on the tray menu. On Wayland, gogpu 0.54 leaves Show and Hide as compositor no-ops, so the panel stays mapped there. X11, Windows, and macOS hide it.
 
 ## Platform / backend matrix
 
@@ -72,7 +72,10 @@ Nothing spawns audio CLI tools. The only optional subprocess is opening the web 
 ## Build
 
 ```
-make            # all platforms into builds/
+make                 # this OS/arch into builds/
+make windows         # Windows server, client, and panel
+make windows gui     # Windows panel only
+make all             # every platform into builds/
 # or
 go build ./cmd/earsaudiobridge-server ./cmd/earsaudiobridge-client ./cmd/earsaudiobridge-gui
 ```

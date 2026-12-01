@@ -46,14 +46,16 @@ func TestPresentClientRows(t *testing.T) {
 	if snap.Face != FaceClient || snap.RSS != "66.17 MB" {
 		t.Fatalf("header %+v", snap)
 	}
-	if len(snap.Cards) < 2 || snap.Cards[0].Title != "Playback rx" || snap.Cards[1].Title != "Clock sync" {
+	if !hasCard(snap, "Playback signal") || !hasCard(snap, "Playback session") || !hasCard(snap, "Clock sync") {
 		t.Fatalf("cards %#v", titles(snap))
 	}
 	if snap.FormatLine != "Stream 48000 Hz stereo s16le | mic 48000 Hz mono s16le | codec none" {
 		t.Fatal(snap.FormatLine)
 	}
-	if !hasRow(snap.Cards[0], "Frame rate", "50.0 fps") || !hasRow(snap.Cards[0], "Connected", "10m 1s") {
-		t.Fatalf("rows %+v", snap.Cards[0].Rows)
+	signal := cardByTitle(snap, "Playback signal")
+	session := cardByTitle(snap, "Playback session")
+	if !hasRow(signal, "Frame rate", "50.0 fps") || !hasRow(session, "Connected", "10m 1s") {
+		t.Fatalf("rows signal=%+v session=%+v", signal.Rows, session.Rows)
 	}
 }
 
@@ -73,12 +75,51 @@ func TestPresentServerEmptyClients(t *testing.T) {
 	}
 }
 
+func hasCard(s Snapshot, title string) bool {
+	return cardByTitle(s, title).Title == title
+}
+
+func cardByTitle(s Snapshot, title string) Card {
+	for _, c := range s.Cards {
+		if c.Title == title {
+			return c
+		}
+	}
+	return Card{}
+}
+
 func titles(s Snapshot) []string {
 	out := make([]string, len(s.Cards))
 	for i, c := range s.Cards {
 		out[i] = c.Title
 	}
 	return out
+}
+
+func TestOverlayPeaksKeepsOrder(t *testing.T) {
+	st := clientState{PlaybackEnabled: true, MicEnabled: true}
+	snap := presentClient(st, clientStats{}, clientPeaks{})
+	var p clientPeaks
+	p.Peaks.Playback.Peak = 16000
+	p.Peaks.Mic.Peak = 8000
+	snap = overlayPeaks(snap, clientPeakLevels(st, p))
+	if !snap.PeakOnly {
+		t.Fatal("expected peak-only tick")
+	}
+	play := cardByTitle(snap, "Playback signal")
+	mic := cardByTitle(snap, "Mic signal")
+	if peakOf(play) != 16000 || peakOf(mic) != 8000 {
+		t.Fatalf("peaks play=%d mic=%d", peakOf(play), peakOf(mic))
+	}
+}
+
+func peakOf(c Card) int {
+	for _, r := range c.Rows {
+		if r.Label == "Peak" {
+			return r.Peak
+		}
+	}
+	return -1
 }
 
 func hasRow(c Card, label, value string) bool {

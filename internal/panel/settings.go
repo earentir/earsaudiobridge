@@ -52,18 +52,18 @@ func (a *actions) later(key string, fn func()) {
 
 func section(title string, children ...widget.Widget) widget.Widget {
 	rows := []widget.Widget{
-		primitives.Text(title).FontSize(13).Bold().Color(colText),
+		primitives.Text(title).FontSize(13).Bold(),
 	}
 	rows = append(rows, children...)
-	return primitives.VBox(rows...).Gap(8).Padding(8).Background(colPanel)
+	return primitives.VBox(rows...).Gap(8).Padding(8).Background(look.cs().SurfaceSecondary)
 }
 
 func fieldLabel(text string) widget.Widget {
-	return primitives.Text(text).FontSize(11).Color(colDim)
+	return primitives.Text(text).FontSize(11).Color(look.cs().OnSurfaceSecond)
 }
 
 func smallButton(label string, fn func()) widget.Widget {
-	return button.New(
+	return look.button(
 		button.TextOpt(label),
 		button.OnClick(fn),
 		button.SizeOpt(button.Small),
@@ -105,7 +105,7 @@ func levelRow(a *actions, label string, value int, muted bool, push func(percent
 		sig.Set(v)
 		send(v, mutedNow)
 	}
-	sl := slider.New(
+	sl := look.slider(
 		slider.Min(0), slider.Max(150), slider.Step(1),
 		slider.ValueSignal(sig),
 		slider.OnChange(func(v float32) { send(v, mutedNow) }),
@@ -114,10 +114,10 @@ func levelRow(a *actions, label string, value int, muted bool, push func(percent
 		fieldLabel(label),
 		primitives.HBox(
 			primitives.Box(sl).Height(28),
-			primitives.Text("").ContentSignal(pct.AsReadonly()).FontSize(12).Color(colText),
+			primitives.Text("").ContentSignal(pct.AsReadonly()).FontSize(12),
 			smallButton("−", func() { step(-1) }),
 			smallButton("+", func() { step(1) }),
-			button.New(
+			look.button(
 				button.TextSignal(muteLabel),
 				button.OnClick(func() {
 					mutedNow = !mutedNow
@@ -155,7 +155,7 @@ func choiceDropdown(labels []string, selected int, on func(int)) widget.Widget {
 	if selected < 0 || selected >= len(labels) {
 		selected = 0
 	}
-	return dropdown.New(
+	return look.dropdown(
 		dropdown.Items(labels...),
 		dropdown.Selected(selected),
 		dropdown.OnChange(func(i int, _ string) { on(i) }),
@@ -165,7 +165,7 @@ func choiceDropdown(labels []string, selected int, on func(int)) widget.Widget {
 func clientSettings(a *actions, snap Snapshot) widget.Widget {
 	c := snap.Client
 	if c == nil {
-		return primitives.Text("Waiting for the client dashboard.").FontSize(12).Color(colDim)
+		return primitives.Text("Waiting for the client dashboard.").FontSize(12).Color(look.cs().OnSurfaceSecond)
 	}
 	form := &clientFace{
 		Server:          c.Server,
@@ -192,10 +192,10 @@ func clientSettings(a *actions, snap Snapshot) widget.Widget {
 		a.post("/api/settings", body)
 	}
 	rows := []widget.Widget{section("Playback",
-		checkbox.New(checkbox.LabelOpt("Playback"), checkbox.Checked(form.PlaybackEnabled), checkbox.OnToggle(func(on bool) {
+		look.checkbox(checkbox.LabelOpt("Playback"), checkbox.Checked(form.PlaybackEnabled), checkbox.OnToggle(func(on bool) {
 			form.PlaybackEnabled = on
 		})),
-		checkbox.New(checkbox.LabelOpt("Mic return"), checkbox.Checked(form.MicEnabled), checkbox.OnToggle(func(on bool) {
+		look.checkbox(checkbox.LabelOpt("Mic return"), checkbox.Checked(form.MicEnabled), checkbox.OnToggle(func(on bool) {
 			form.MicEnabled = on
 		})),
 	)}
@@ -248,7 +248,7 @@ func clientSettings(a *actions, snap Snapshot) widget.Widget {
 			}
 		}),
 		fieldLabel("Latency (ms)"),
-		textfield.New(textfield.InitialValue(strconv.Itoa(form.LatencyMS)), textfield.ValueSignal(latency)),
+		look.field(textfield.InitialValue(strconv.Itoa(form.LatencyMS)), textfield.ValueSignal(latency)),
 		primitives.HBox(
 			smallButton("Apply & reconnect", func() {
 				if n, err := strconv.Atoi(latency.Get()); err == nil && n > 0 {
@@ -266,7 +266,7 @@ func clientSettings(a *actions, snap Snapshot) widget.Widget {
 	))
 	rows = append(rows, section("Audio server",
 		fieldLabel("host:port"),
-		textfield.New(textfield.InitialValue(form.Server), textfield.ValueSignal(server)),
+		look.field(textfield.InitialValue(form.Server), textfield.ValueSignal(server)),
 		primitives.HBox(
 			smallButton("Test", func() {
 				addr := server.Get()
@@ -289,7 +289,7 @@ func clientSettings(a *actions, snap Snapshot) widget.Widget {
 				postSettings(&addr)
 			}),
 		).Gap(8),
-		primitives.Text("").ContentSignal(probe.AsReadonly()).FontSize(11).Color(colDim),
+		primitives.Text("").ContentSignal(probe.AsReadonly()).FontSize(11).Color(look.cs().OnSurfaceSecond),
 	))
 	return primitives.VBox(rows...).Gap(10)
 }
@@ -297,7 +297,7 @@ func clientSettings(a *actions, snap Snapshot) widget.Widget {
 func serverSettings(a *actions, snap Snapshot) widget.Widget {
 	sv := snap.Server
 	if sv == nil {
-		return primitives.Text("Waiting for the server dashboard.").FontSize(12).Color(colDim)
+		return primitives.Text("Waiting for the server dashboard.").FontSize(12).Color(look.cs().OnSurfaceSecond)
 	}
 	rows := []widget.Widget{
 		levelRow(a, "Stream gain", sv.StreamGain, sv.StreamMuted, func(percent int, muted bool) {
@@ -370,7 +370,7 @@ func serverSettings(a *actions, snap Snapshot) widget.Widget {
 		}),
 	))
 	if sv.VolumeSupported {
-		rows = append(rows, primitives.Text("Host faders are the local mixer. They do not change the encoded stream.").FontSize(11).Color(colDim))
+		rows = append(rows, primitives.Text("Host faders are the local mixer. They do not change the encoded stream.").FontSize(11).Color(look.cs().OnSurfaceSecond))
 		rows = append(rows, faderRow(a, "Sinks", "sink", sv.Sinks))
 		rows = append(rows, faderRow(a, "Sources", "source", sv.Sources))
 	}
@@ -379,7 +379,7 @@ func serverSettings(a *actions, snap Snapshot) widget.Widget {
 
 func faderRow(a *actions, title, kind string, devices []audio.Device) widget.Widget {
 	if len(devices) == 0 {
-		return section(title, primitives.Text("None").FontSize(12).Color(colDim))
+		return section(title, primitives.Text("None").FontSize(12).Color(look.cs().OnSurfaceSecond))
 	}
 	var cols []widget.Widget
 	for _, d := range devices {
@@ -406,7 +406,7 @@ func faderRow(a *actions, title, kind string, devices []audio.Device) widget.Wid
 				a.post("/api/mute", map[string]any{"kind": kind, "name": dev.Name, "mute": m})
 			})
 		}
-		sl := slider.New(
+		sl := look.slider(
 			slider.Min(0), slider.Max(150), slider.Step(1),
 			slider.ValueSignal(sig),
 			slider.OrientationOpt(slider.Vertical),
@@ -414,8 +414,8 @@ func faderRow(a *actions, title, kind string, devices []audio.Device) widget.Wid
 		)
 		cols = append(cols, primitives.VBox(
 			primitives.Box(sl).Width(36).Height(140),
-			primitives.Text("").ContentSignal(pct.AsReadonly()).FontSize(11).Color(colText),
-			button.New(
+			primitives.Text("").ContentSignal(pct.AsReadonly()).FontSize(11),
+			look.button(
 				button.TextSignal(muteLabel),
 				button.OnClick(func() {
 					mutedNow = !mutedNow
@@ -425,7 +425,7 @@ func faderRow(a *actions, title, kind string, devices []audio.Device) widget.Wid
 				button.SizeOpt(button.Small),
 				button.VariantOpt(button.TextOnly),
 			),
-			primitives.Text(label).FontSize(11).Color(colDim).MaxLines(2),
+			primitives.Text(label).FontSize(11).Color(look.cs().OnSurfaceSecond).MaxLines(2),
 		).Gap(4).Width(96))
 	}
 	return section(title, primitives.HBox(cols...).Gap(8))
@@ -439,8 +439,8 @@ func settingsBody(a *actions, snap Snapshot) widget.Widget {
 		return serverSettings(a, snap)
 	default:
 		if snap.Err != "" {
-			return primitives.Text(snap.Err).FontSize(12).Color(colHot)
+			return primitives.Text(snap.Err).FontSize(12).Color(look.cs().Error)
 		}
-		return primitives.Text("Waiting for the dashboard.").FontSize(12).Color(colDim)
+		return primitives.Text("Waiting for the dashboard.").FontSize(12).Color(look.cs().OnSurfaceSecond)
 	}
 }

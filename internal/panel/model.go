@@ -58,9 +58,14 @@ type Snapshot struct {
 	HeaderMid   string
 	Cards       []Card
 	FormatLine  string
+	StreamFmt   string
+	MicFmt      string
 
 	Client *clientFace
 	Server *serverFace
+
+	// PeakOnly is a 60 Hz meter tick: update peak bars, leave the rest of the form alone.
+	PeakOnly bool
 }
 
 type clientFace struct {

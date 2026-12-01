@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"sync"
 	"time"
 )
+
+const peakHz = 60
 
 // Session polls one dashboard and posts the same JSON the web pages post.
 type Session struct {
@@ -23,18 +26,45 @@ type Session struct {
 	lastStatus  string
 	onNotify    func(title, body string)
 	updated     func()
+
+	face     Face
+	clientSt clientState
+	serverSt serverState
+	cstats   clientStats
+	sstats   serverStats
 }
 
 func NewSession(target string, onNotify func(string, string), updated func()) *Session {
 	return &Session{
 		target:      NormalizeTarget(target),
-		client:      &http.Client{Timeout: 3 * time.Second},
-		statsEvery:  250 * time.Millisecond,
-		peakEvery:   100 * time.Millisecond,
+		client:      &http.Client{Timeout: 3 * time.Second, Transport: peakTransport()},
+		statsEvery:  150 * time.Millisecond,
+		peakEvery:   time.Second / peakHz,
 		layoutEvery: 2 * time.Second,
 		onNotify:    onNotify,
 		updated:     updated,
 	}
+}
+
+func peakTransport() *http.Transport {
+	dialer := &net.Dialer{Timeout: time.Second, KeepAlive: 30 * time.Second}
+	t := &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		DialContext:         dialer.DialContext,
+		ForceAttemptHTTP2:   true,
+		MaxIdleConns:        8,
+		MaxIdleConnsPerHost: 4,
+		IdleConnTimeout:     30 * time.Second,
+		TLSHandshakeTimeout: time.Second,
+	}
+	if dt, ok := http.DefaultTransport.(*http.Transport); ok {
+		t = dt.Clone()
+		t.DialContext = dialer.DialContext
+		t.MaxIdleConns = 8
+		t.MaxIdleConnsPerHost = 4
+		t.TLSHandshakeTimeout = time.Second
+	}
+	return t
 }
 
 func (s *Session) Snapshot() Snapshot {
@@ -54,23 +84,15 @@ func (s *Session) SetTarget(target string) {
 	s.target = NormalizeTarget(target)
 	s.snap = Snapshot{}
 	s.lastStatus = ""
+	s.face = FaceUnknown
+	s.clientSt = clientState{}
+	s.serverSt = serverState{}
+	s.cstats = clientStats{}
+	s.sstats = serverStats{}
 	s.mu.Unlock()
 	if s.updated != nil {
 		s.updated()
 	}
-}
-
-func (s *Session) SetIntervals(statsEvery, peakEvery time.Duration) {
-	if statsEvery < 5*time.Millisecond {
-		statsEvery = 5 * time.Millisecond
-	}
-	if peakEvery < 5*time.Millisecond {
-		peakEvery = 5 * time.Millisecond
-	}
-	s.mu.Lock()
-	s.statsEvery = statsEvery
-	s.peakEvery = peakEvery
-	s.mu.Unlock()
 }
 
 func (s *Session) intervals() (statsEvery, peakEvery, layoutEvery time.Duration) {
@@ -79,28 +101,39 @@ func (s *Session) intervals() (statsEvery, peakEvery, layoutEvery time.Duration)
 	return s.statsEvery, s.peakEvery, s.layoutEvery
 }
 
-// Run polls until ctx is cancelled.
+// Run polls until ctx is cancelled. Peaks run on their own 60 Hz loop so
+// /api/stats and /api/state cannot stall the meters behind the audio.
 func (s *Session) Run(ctx context.Context) {
-	var lastStats, lastPeak, lastLayout time.Time
-	var state clientState
-	var serverSt serverState
-	var cstats clientStats
-	var sstats serverStats
-	var cpeaks clientPeaks
-	var speaks serverPeaks
-	face := FaceUnknown
-	tick := time.NewTicker(15 * time.Millisecond)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		s.pollLayoutStats(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		s.pollPeaks(ctx)
+	}()
+	wg.Wait()
+}
+
+func (s *Session) pollLayoutStats(ctx context.Context) {
+	var lastStats, lastLayout time.Time
+	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-tick.C:
-			statsEvery, peakEvery, layoutEvery := s.intervals()
+			statsEvery, _, layoutEvery := s.intervals()
 			target := s.Target()
+			s.mu.Lock()
+			face := s.face
+			s.mu.Unlock()
 			changed := false
 			if face == FaceUnknown || now.Sub(lastLayout) >= layoutEvery {
-				body, err := s.get(target + "/api/state")
+				body, err := s.get(ctx, target+"/api/state")
 				lastLayout = now
 				if err != nil {
 					s.setErr(err.Error())
@@ -111,70 +144,114 @@ func (s *Session) Run(ctx context.Context) {
 					s.setErr(err.Error())
 					continue
 				}
-				if next != face {
-					face = next
-					cstats, sstats = clientStats{}, serverStats{}
-					cpeaks, speaks = clientPeaks{}, serverPeaks{}
+				s.mu.Lock()
+				if next != s.face {
+					s.face = next
+					s.cstats, s.sstats = clientStats{}, serverStats{}
 				}
-				switch face {
+				switch s.face {
 				case FaceClient:
-					_ = json.Unmarshal(body, &state)
-					if state.Web.LayoutPollMS > 0 {
-						s.mu.Lock()
-						s.layoutEvery = time.Duration(state.Web.LayoutPollMS) * time.Millisecond
-						s.mu.Unlock()
+					_ = json.Unmarshal(body, &s.clientSt)
+					if s.clientSt.Web.LayoutPollMS > 0 {
+						s.layoutEvery = time.Duration(s.clientSt.Web.LayoutPollMS) * time.Millisecond
 					}
 				case FaceServer:
-					_ = json.Unmarshal(body, &serverSt)
-					if serverSt.Web.LayoutPollMS > 0 {
-						s.mu.Lock()
-						s.layoutEvery = time.Duration(serverSt.Web.LayoutPollMS) * time.Millisecond
-						s.mu.Unlock()
+					_ = json.Unmarshal(body, &s.serverSt)
+					if s.serverSt.Web.LayoutPollMS > 0 {
+						s.layoutEvery = time.Duration(s.serverSt.Web.LayoutPollMS) * time.Millisecond
 					}
 				}
+				face = s.face
+				s.mu.Unlock()
 				changed = true
 			}
 			if now.Sub(lastStats) >= statsEvery {
 				lastStats = now
-				if body, err := s.get(target + "/api/stats"); err == nil {
-					switch face {
+				if body, err := s.get(ctx, target+"/api/stats"); err == nil {
+					s.mu.Lock()
+					switch s.face {
 					case FaceClient:
-						_ = json.Unmarshal(body, &cstats)
+						_ = json.Unmarshal(body, &s.cstats)
 					case FaceServer:
-						_ = json.Unmarshal(body, &sstats)
+						_ = json.Unmarshal(body, &s.sstats)
 					}
-					changed = true
-				}
-			}
-			if now.Sub(lastPeak) >= peakEvery {
-				lastPeak = now
-				if body, err := s.get(target + "/api/peaks"); err == nil {
-					switch face {
-					case FaceClient:
-						_ = json.Unmarshal(body, &cpeaks)
-					case FaceServer:
-						_ = json.Unmarshal(body, &speaks)
-					}
+					s.mu.Unlock()
 					changed = true
 				}
 			}
 			if !changed || face == FaceUnknown {
 				continue
 			}
-			var snap Snapshot
-			switch face {
-			case FaceClient:
-				snap = presentClient(state, cstats, cpeaks)
-			case FaceServer:
-				snap = presentServer(serverSt, sstats, speaks)
-			}
-			s.publish(snap)
+			s.publishFull()
 		}
 	}
 }
 
-func (s *Session) publish(snap Snapshot) {
+func (s *Session) pollPeaks(ctx context.Context) {
+	_, peakEvery, _ := s.intervals()
+	if peakEvery <= 0 {
+		peakEvery = time.Second / peakHz
+	}
+	tick := time.NewTicker(peakEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			s.mu.Lock()
+			face := s.face
+			s.mu.Unlock()
+			if face == FaceUnknown {
+				continue
+			}
+			peakCtx, cancel := context.WithTimeout(ctx, 40*time.Millisecond)
+			body, err := s.get(peakCtx, s.Target()+"/api/peaks")
+			cancel()
+			if err != nil {
+				continue
+			}
+			var cpeaks clientPeaks
+			var speaks serverPeaks
+			s.mu.Lock()
+			switch s.face {
+			case FaceClient:
+				_ = json.Unmarshal(body, &cpeaks)
+				if s.snap.Face != FaceClient {
+					s.mu.Unlock()
+					continue
+				}
+				s.snap = overlayPeaks(s.snap, clientPeakLevels(s.clientSt, cpeaks))
+			case FaceServer:
+				_ = json.Unmarshal(body, &speaks)
+				if s.snap.Face != FaceServer {
+					s.mu.Unlock()
+					continue
+				}
+				s.snap = overlayPeaks(s.snap, serverPeakLevels(s.serverSt, s.sstats, speaks))
+			default:
+				s.mu.Unlock()
+				continue
+			}
+			s.mu.Unlock()
+			if s.updated != nil {
+				s.updated()
+			}
+		}
+	}
+}
+
+func (s *Session) publishFull() {
 	s.mu.Lock()
+	kept := peakRows(s.snap)
+	var snap Snapshot
+	switch s.face {
+	case FaceClient:
+		snap = overlayPeaks(presentClient(s.clientSt, s.cstats, clientPeaks{}), kept)
+	case FaceServer:
+		snap = overlayPeaks(presentServer(s.serverSt, s.sstats, serverPeaks{}), kept)
+	}
+	snap.PeakOnly = false
 	if snap.Face == FaceClient && snap.Client != nil {
 		status := snap.Client.Status
 		prev := s.lastStatus
@@ -206,8 +283,8 @@ func (s *Session) setErr(msg string) {
 	}
 }
 
-func (s *Session) get(url string) ([]byte, error) {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+func (s *Session) get(ctx context.Context, url string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +309,9 @@ func (s *Session) PostJSON(path string, body any) error {
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequest(http.MethodPost, s.Target()+path, bytes.NewReader(raw))
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.Target()+path, bytes.NewReader(raw))
 	if err != nil {
 		return err
 	}

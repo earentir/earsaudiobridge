@@ -33,6 +33,8 @@ func presentClient(st clientState, statsDoc clientStats, peaks clientPeaks) Snap
 		HeaderMid:   "server " + server,
 		HeaderRight: "ingress " + kbps(statsDoc.Stats.TotalIngressKbps),
 		FormatLine:  formatFooter(statsDoc.AudioFormat, statsDoc.MicFormat, codec, br) + peerLine(first(statsDoc.PeerApp, st.PeerApp), statsDoc.PeerProtocol, st.PeerProtocol),
+		StreamFmt:   statsDoc.AudioFormat,
+		MicFmt:      statsDoc.MicFormat,
 		Client: &clientFace{
 			Server:               server,
 			Status:               status,
@@ -62,52 +64,37 @@ func presentClient(st clientState, statsDoc clientStats, peaks clientPeaks) Snap
 		snap.Err = snap.Client.LastError
 	}
 	if st.PlaybackEnabled {
-		card := streamCard("Playback rx", statsDoc.Stats.Playback, "Decode", codec, br, peaks.Peaks.Playback.Peak)
-		card.Rows = append(card.Rows,
-			Row{Label: "IP", Value: server},
-			Row{Label: "Wire bandwidth", Value: kbps(statsDoc.Stats.Playback.BandwidthKbps)},
-			Row{Label: "PCM bandwidth", Value: kbps(statsDoc.Stats.Playback.PcmBandwidthKbps)},
-			Row{Label: "Total bandwidth", Value: kbps(statsDoc.Stats.Playback.SessionBandwidthKbps)},
-			Row{Label: "Total ingress", Value: kbps(statsDoc.Stats.TotalIngressKbps)},
-			Row{Label: "Status", Value: status},
-			Row{Label: "Frame size", Value: fmt.Sprintf("%d ms", statsDoc.Stats.WireFrameMS)},
-			Row{Label: "Buffer latency", Value: fmt.Sprintf("%d ms", statsDoc.Stats.PlaybackLatencyMS)},
-			Row{Label: "Network latency", Value: netLatency(statsDoc.Stats.PlaybackNet)},
-			Row{Label: "Jitter", Value: netJitter(statsDoc.Stats.PlaybackNet)},
-			Row{Label: "Connected", Value: formatDuration(statsDoc.Stats.ConnectedSec)},
-			Row{Label: "Frames", Value: fmt.Sprintf("%d", statsDoc.Stats.Playback.Frames)},
-			Row{Label: "Dropped", Value: fmt.Sprintf("%d", statsDoc.Stats.Playback.Dropped)},
-			Row{Label: "Wire total", Value: emptyDash(statsDoc.Stats.Playback.TotalWire)},
-			Row{Label: "PCM total", Value: emptyDash(statsDoc.Stats.Playback.TotalPCM)},
-		)
-		snap.Cards = append(snap.Cards, card)
+		snap.Cards = append(snap.Cards, playbackGroups(statsDoc.Stats.Playback, "Playback", "Decode", codec, br, peaks.Peaks.Playback.Peak, server, status, statsDoc.Stats.WireFrameMS, statsDoc.Stats.PlaybackLatencyMS, statsDoc.Stats.PlaybackNet, statsDoc.Stats.ConnectedSec, statsDoc.Stats.TotalIngressKbps)...)
 	}
 	if st.MicEnabled {
-		card := streamCard("Mic tx", statsDoc.Stats.Mic, "Mic", "none", 0, peaks.Peaks.Mic.Peak)
-		for i := range card.Rows {
-			switch card.Rows[i].Label {
-			case "Codec":
-				card.Rows[i].Value = "Mic: raw PCM"
-			case "Compression":
-				card.Rows[i].Value = "none"
-			case "Wire":
-				card.Rows[i].Value = "100%"
-			}
-		}
-		card.Rows = append(card.Rows,
-			Row{Label: "IP", Value: server},
-			Row{Label: "Wire bandwidth", Value: kbps(statsDoc.Stats.Mic.BandwidthKbps)},
-			Row{Label: "PCM bandwidth", Value: kbps(statsDoc.Stats.Mic.PcmBandwidthKbps)},
-			Row{Label: "Total egress", Value: kbps(statsDoc.Stats.TotalEgressKbps)},
-			Row{Label: "Status", Value: status},
-			Row{Label: "Frame size", Value: "20 ms"},
-			Row{Label: "Connected", Value: formatDuration(statsDoc.Stats.ConnectedSec)},
-			Row{Label: "Frames", Value: fmt.Sprintf("%d", statsDoc.Stats.Mic.Frames)},
-			Row{Label: "Dropped", Value: fmt.Sprintf("%d", statsDoc.Stats.Mic.Dropped)},
-			Row{Label: "Wire total", Value: emptyDash(statsDoc.Stats.Mic.TotalWire)},
-			Row{Label: "PCM total", Value: emptyDash(statsDoc.Stats.Mic.TotalPCM)},
+		mic := statsDoc.Stats.Mic
+		snap.Cards = append(snap.Cards,
+			Card{Title: "Mic signal", Rows: []Row{
+				{Label: "Frame rate", Value: fmt.Sprintf("%.1f fps", mic.FramesPerSec)},
+				{Label: "RMS", Value: fmt.Sprintf("%d%%", pctLevel(mic.RMS))},
+				{Label: "Peak", Peak: peaks.Peaks.Mic.Peak},
+			}},
+			Card{Title: "Mic codec", Rows: []Row{
+				{Label: "Codec", Value: "Mic: raw PCM"},
+				{Label: "Compression", Value: "none"},
+				{Label: "Wire", Value: "100%"},
+			}},
+			Card{Title: "Mic link", Rows: []Row{
+				{Label: "IP", Value: server},
+				{Label: "Wire bandwidth", Value: kbps(mic.BandwidthKbps)},
+				{Label: "PCM bandwidth", Value: kbps(mic.PcmBandwidthKbps)},
+				{Label: "Total egress", Value: kbps(statsDoc.Stats.TotalEgressKbps)},
+				{Label: "Status", Value: status},
+				{Label: "Frame size", Value: "20 ms"},
+			}},
+			Card{Title: "Mic session", Rows: []Row{
+				{Label: "Connected", Value: formatDuration(statsDoc.Stats.ConnectedSec)},
+				{Label: "Frames", Value: fmt.Sprintf("%d", mic.Frames)},
+				{Label: "Dropped", Value: fmt.Sprintf("%d", mic.Dropped)},
+				{Label: "Wire total", Value: emptyDash(mic.TotalWire)},
+				{Label: "PCM total", Value: emptyDash(mic.TotalPCM)},
+			}},
 		)
-		snap.Cards = append(snap.Cards, card)
 	}
 	if rows := clockRows(statsDoc.Stats.Clock); len(rows) > 0 && status == "connected" {
 		snap.Cards = append(snap.Cards, Card{Title: "Clock sync", Rows: rows})
@@ -115,6 +102,7 @@ func presentClient(st clientState, statsDoc clientStats, peaks clientPeaks) Snap
 	if !st.PlaybackEnabled && !st.MicEnabled {
 		snap.Cards = append(snap.Cards, Card{Title: "Stream", Rows: []Row{{Value: "Enable playback or mic in settings."}}})
 	}
+	snap.Cards = append(snap.Cards, hostCard(snap))
 	return snap
 }
 
@@ -143,6 +131,8 @@ func presentServer(st serverState, statsDoc serverStats, peaks serverPeaks) Snap
 		RSS:         proc.RSS,
 		HeaderMid:   fmt.Sprintf("%d client(s) connected", statsDoc.Stats.ClientCount),
 		HeaderRight: "egress " + kbps(statsDoc.Stats.TotalWireKbps),
+		StreamFmt:   first(statsDoc.AudioFormat, st.AudioFormat),
+		MicFmt:      first(statsDoc.MicFormat, st.MicFormat),
 		Server: &serverFace{
 			CaptureSource:   st.CaptureSource,
 			CaptureTargets:  st.CaptureTargets,
@@ -157,43 +147,61 @@ func presentServer(st serverState, statsDoc serverStats, peaks serverPeaks) Snap
 			Sources:         st.Sources,
 		},
 	}
-	cap := streamCard("Capture stream", statsDoc.Stats.Capture, "Encode", codec, br, peaks.Peaks.Capture.Peak)
-	cap.Rows = append([]Row{{Label: "Format", Value: first(statsDoc.AudioFormat, st.AudioFormat)}}, cap.Rows...)
-	cap.Rows = append(cap.Rows,
-		Row{Label: "IP", Value: statsDoc.Stats.StreamListen},
-		Row{Label: "Wire bandwidth", Value: kbps(statsDoc.Stats.Capture.BandwidthKbps)},
-		Row{Label: "PCM bandwidth", Value: kbps(statsDoc.Stats.Capture.PcmBandwidthKbps)},
-		Row{Label: "Total bandwidth", Value: kbps(statsDoc.Stats.Capture.SessionBandwidthKbps)},
-		Row{Label: "Total egress", Value: kbps(statsDoc.Stats.TotalWireKbps)},
-		Row{Label: "Clients", Value: fmt.Sprintf("%d", statsDoc.Stats.ClientCount)},
-		Row{Label: "Frame size", Value: fmt.Sprintf("%d ms", statsDoc.Stats.WireFrameMS)},
-		Row{Label: "Buffer latency", Value: fmt.Sprintf("%d ms", statsDoc.Stats.EncodeLatencyMS)},
-		Row{Label: "Frames", Value: fmt.Sprintf("%d", statsDoc.Stats.Capture.Frames)},
-		Row{Label: "Dropped", Value: fmt.Sprintf("%d", statsDoc.Stats.Capture.Dropped)},
-		Row{Label: "Wire total", Value: emptyDash(statsDoc.Stats.Capture.TotalWire)},
-		Row{Label: "PCM total", Value: emptyDash(statsDoc.Stats.Capture.TotalPCM)},
+	cap := statsDoc.Stats.Capture
+	snap.Cards = append(snap.Cards,
+		Card{Title: "Capture signal", Rows: []Row{
+			{Label: "Format", Value: first(statsDoc.AudioFormat, st.AudioFormat)},
+			{Label: "Frame rate", Value: fmt.Sprintf("%.1f fps", cap.FramesPerSec)},
+			{Label: "RMS", Value: fmt.Sprintf("%d%%", pctLevel(cap.RMS))},
+			{Label: "Peak", Peak: peaks.Peaks.Capture.Peak},
+		}},
+		Card{Title: "Capture codec", Rows: []Row{
+			{Label: "Codec", Value: codecLine("Encode", codec, br)},
+			{Label: "Compression", Value: compressionLine(cap, codec)},
+			{Label: "Wire", Value: wireLine(cap)},
+		}},
+		Card{Title: "Capture link", Rows: []Row{
+			{Label: "IP", Value: statsDoc.Stats.StreamListen},
+			{Label: "Wire bandwidth", Value: kbps(cap.BandwidthKbps)},
+			{Label: "PCM bandwidth", Value: kbps(cap.PcmBandwidthKbps)},
+			{Label: "Total bandwidth", Value: kbps(cap.SessionBandwidthKbps)},
+			{Label: "Total egress", Value: kbps(statsDoc.Stats.TotalWireKbps)},
+			{Label: "Clients", Value: fmt.Sprintf("%d", statsDoc.Stats.ClientCount)},
+			{Label: "Frame size", Value: fmt.Sprintf("%d ms", statsDoc.Stats.WireFrameMS)},
+		}},
+		Card{Title: "Capture timing", Rows: []Row{
+			{Label: "Buffer latency", Value: fmt.Sprintf("%d ms", statsDoc.Stats.EncodeLatencyMS)},
+		}},
+		Card{Title: "Capture session", Rows: []Row{
+			{Label: "Frames", Value: fmt.Sprintf("%d", cap.Frames)},
+			{Label: "Dropped", Value: fmt.Sprintf("%d", cap.Dropped)},
+			{Label: "Wire total", Value: emptyDash(cap.TotalWire)},
+			{Label: "PCM total", Value: emptyDash(cap.TotalPCM)},
+		}},
 	)
-	snap.Cards = append(snap.Cards, cap)
 	if snap.Server.MicEnabled {
-		mic := streamCard("Mic return stream", statsDoc.Stats.Mic, "Mic", "none", 0, peaks.Peaks.Mic.Peak)
-		mic.Rows = append([]Row{{Label: "Format", Value: first(statsDoc.MicFormat, st.MicFormat)}}, mic.Rows...)
-		for i := range mic.Rows {
-			switch mic.Rows[i].Label {
-			case "Codec":
-				mic.Rows[i].Value = "Mic: raw PCM"
-			case "Compression":
-				mic.Rows[i].Value = "none"
-			case "Wire":
-				mic.Rows[i].Value = "100%"
-			}
-		}
-		mic.Rows = append(mic.Rows,
-			Row{Label: "IP", Value: "server input"},
-			Row{Label: "Network latency", Value: netLatency(statsDoc.Stats.MicNet)},
-			Row{Label: "Jitter", Value: netJitter(statsDoc.Stats.MicNet)},
-			Row{Label: "Frame size", Value: "20 ms"},
+		mic := statsDoc.Stats.Mic
+		snap.Cards = append(snap.Cards,
+			Card{Title: "Mic signal", Rows: []Row{
+				{Label: "Format", Value: first(statsDoc.MicFormat, st.MicFormat)},
+				{Label: "Frame rate", Value: fmt.Sprintf("%.1f fps", mic.FramesPerSec)},
+				{Label: "RMS", Value: fmt.Sprintf("%d%%", pctLevel(mic.RMS))},
+				{Label: "Peak", Peak: peaks.Peaks.Mic.Peak},
+			}},
+			Card{Title: "Mic codec", Rows: []Row{
+				{Label: "Codec", Value: "Mic: raw PCM"},
+				{Label: "Compression", Value: "none"},
+				{Label: "Wire", Value: "100%"},
+			}},
+			Card{Title: "Mic link", Rows: []Row{
+				{Label: "IP", Value: "server input"},
+				{Label: "Frame size", Value: "20 ms"},
+			}},
+			Card{Title: "Mic timing", Rows: []Row{
+				{Label: "Network latency", Value: netLatency(statsDoc.Stats.MicNet)},
+				{Label: "Jitter", Value: netJitter(statsDoc.Stats.MicNet)},
+			}},
 		)
-		snap.Cards = append(snap.Cards, mic)
 	}
 	peakByAddr := map[string]int{}
 	for _, c := range peaks.Peaks.Clients {
@@ -205,49 +213,105 @@ func presentServer(st serverState, statsDoc serverStats, peaks serverPeaks) Snap
 		snap.Cards = append(snap.Cards, Card{Title: "Clients", Rows: []Row{{Value: "No clients connected — stream stats update when a client joins."}}})
 	}
 	for _, c := range statsDoc.Stats.Clients {
-		card := streamCard("Client tx", c.Stream, "Decode", codec, br, peakByAddr[c.Addr])
-		card.Rows = append([]Row{{Label: "Format", Value: statsDoc.AudioFormat}}, card.Rows...)
-		card.Rows = append(card.Rows,
-			Row{Label: "IP", Value: c.Addr},
-			Row{Label: "Wire bandwidth", Value: kbps(c.Stream.BandwidthKbps)},
-			Row{Label: "PCM bandwidth", Value: kbps(c.Stream.PcmBandwidthKbps)},
-			Row{Label: "Buffer latency", Value: fmt.Sprintf("%d ms", c.LatencyMS)},
-			Row{Label: "Network latency", Value: netLatency(c.MicNet)},
-			Row{Label: "Jitter", Value: netJitter(c.MicNet)},
-			Row{Label: "Send queue", Value: fmt.Sprintf("%d", c.QueueDepth)},
-			Row{Label: "Queue peak", Value: fmt.Sprintf("%d", c.QueuePeak)},
-			Row{Label: "Connected", Value: formatDuration(c.ConnectedSec)},
-			Row{Label: "Frames", Value: fmt.Sprintf("%d", c.Stream.Frames)},
-			Row{Label: "Dropped", Value: fmt.Sprintf("%d", c.Stream.Dropped)},
-			Row{Label: "Wire total", Value: emptyDash(c.Stream.TotalWire)},
-			Row{Label: "PCM total", Value: emptyDash(c.Stream.TotalPCM)},
-		)
-		if c.App != "" || c.Protocol != 0 {
-			card.Rows = append(card.Rows, Row{Label: "Peer", Value: peerText(c.App, c.Protocol)})
-		}
-		if c.SendsMic || c.MicBytesRx > 0 {
-			card.Rows = append(card.Rows, Row{Label: "Mic received", Value: formatBytes(c.MicBytesRx)})
+		who := c.Addr
+		signal := []Row{
+			{Label: "Format", Value: statsDoc.AudioFormat},
+			{Label: "Frame rate", Value: fmt.Sprintf("%.1f fps", c.Stream.FramesPerSec)},
+			{Label: "RMS", Value: fmt.Sprintf("%d%%", pctLevel(c.Stream.RMS))},
+			{Label: "Peak", Peak: peakByAddr[c.Addr]},
 		}
 		if !c.Audio {
-			card.Rows = append(card.Rows, Row{Value: "not receiving audio"})
+			signal = append(signal, Row{Value: "not receiving audio"})
 		}
-		snap.Cards = append(snap.Cards, card)
+		snap.Cards = append(snap.Cards,
+			Card{Title: "Client " + who + " signal", Rows: signal},
+			Card{Title: "Client " + who + " codec", Rows: []Row{
+				{Label: "Codec", Value: codecLine("Decode", codec, br)},
+				{Label: "Compression", Value: compressionLine(c.Stream, codec)},
+				{Label: "Wire", Value: wireLine(c.Stream)},
+			}},
+			Card{Title: "Client " + who + " link", Rows: []Row{
+				{Label: "IP", Value: c.Addr},
+				{Label: "Wire bandwidth", Value: kbps(c.Stream.BandwidthKbps)},
+				{Label: "PCM bandwidth", Value: kbps(c.Stream.PcmBandwidthKbps)},
+				{Label: "Send queue", Value: fmt.Sprintf("%d", c.QueueDepth)},
+				{Label: "Queue peak", Value: fmt.Sprintf("%d", c.QueuePeak)},
+			}},
+			Card{Title: "Client " + who + " timing", Rows: []Row{
+				{Label: "Buffer latency", Value: fmt.Sprintf("%d ms", c.LatencyMS)},
+				{Label: "Network latency", Value: netLatency(c.MicNet)},
+				{Label: "Jitter", Value: netJitter(c.MicNet)},
+			}},
+			Card{Title: "Client " + who + " session", Rows: clientSessionRows(c)},
+		)
 		if rows := clockRows(c.Clock); len(rows) > 0 {
 			snap.Cards = append(snap.Cards, Card{Title: "Clock sync " + c.Addr, Rows: rows})
 		}
 	}
+	snap.Cards = append(snap.Cards, hostCard(snap))
 	return snap
 }
 
-func streamCard(title string, s stats.Snapshot, role, codec string, bitrate, peak int) Card {
-	return Card{Title: title, Rows: []Row{
-		{Label: "Frame rate", Value: fmt.Sprintf("%.1f fps", s.FramesPerSec)},
-		{Label: "RMS", Value: fmt.Sprintf("%d%%", pctLevel(s.RMS))},
-		{Label: "Codec", Value: codecLine(role, codec, bitrate)},
-		{Label: "Compression", Value: compressionLine(s, codec)},
-		{Label: "Wire", Value: wireLine(s)},
-		{Label: "Peak", Peak: peak},
+func hostCard(snap Snapshot) Card {
+	return Card{Title: "Host", Rows: []Row{
+		{Label: "Backend", Value: emptyDash(snap.Backend)},
+		{Label: "CPU", Value: formatCPU(snap.CPU)},
+		{Label: "RAM", Value: emptyDash(snap.RSS)},
+		{Label: "Version", Value: emptyDash(snap.Version)},
 	}}
+}
+
+func playbackGroups(s stats.Snapshot, prefix, role, codec string, bitrate, peak int, server, status string, frameMS, bufMS int, net stats.NetSnapshot, connected int, ingress float64) []Card {
+	return []Card{
+		{Title: prefix + " signal", Rows: []Row{
+			{Label: "Frame rate", Value: fmt.Sprintf("%.1f fps", s.FramesPerSec)},
+			{Label: "RMS", Value: fmt.Sprintf("%d%%", pctLevel(s.RMS))},
+			{Label: "Peak", Peak: peak},
+		}},
+		{Title: prefix + " codec", Rows: []Row{
+			{Label: "Codec", Value: codecLine(role, codec, bitrate)},
+			{Label: "Compression", Value: compressionLine(s, codec)},
+			{Label: "Wire", Value: wireLine(s)},
+		}},
+		{Title: prefix + " link", Rows: []Row{
+			{Label: "IP", Value: server},
+			{Label: "Wire bandwidth", Value: kbps(s.BandwidthKbps)},
+			{Label: "PCM bandwidth", Value: kbps(s.PcmBandwidthKbps)},
+			{Label: "Total bandwidth", Value: kbps(s.SessionBandwidthKbps)},
+			{Label: "Total ingress", Value: kbps(ingress)},
+			{Label: "Status", Value: status},
+			{Label: "Frame size", Value: fmt.Sprintf("%d ms", frameMS)},
+		}},
+		{Title: prefix + " timing", Rows: []Row{
+			{Label: "Buffer latency", Value: fmt.Sprintf("%d ms", bufMS)},
+			{Label: "Network latency", Value: netLatency(net)},
+			{Label: "Jitter", Value: netJitter(net)},
+		}},
+		{Title: prefix + " session", Rows: []Row{
+			{Label: "Connected", Value: formatDuration(connected)},
+			{Label: "Frames", Value: fmt.Sprintf("%d", s.Frames)},
+			{Label: "Dropped", Value: fmt.Sprintf("%d", s.Dropped)},
+			{Label: "Wire total", Value: emptyDash(s.TotalWire)},
+			{Label: "PCM total", Value: emptyDash(s.TotalPCM)},
+		}},
+	}
+}
+
+func clientSessionRows(c serverClient) []Row {
+	rows := []Row{
+		{Label: "Connected", Value: formatDuration(c.ConnectedSec)},
+		{Label: "Frames", Value: fmt.Sprintf("%d", c.Stream.Frames)},
+		{Label: "Dropped", Value: fmt.Sprintf("%d", c.Stream.Dropped)},
+		{Label: "Wire total", Value: emptyDash(c.Stream.TotalWire)},
+		{Label: "PCM total", Value: emptyDash(c.Stream.TotalPCM)},
+	}
+	if c.App != "" || c.Protocol != 0 {
+		rows = append(rows, Row{Label: "Peer", Value: peerText(c.App, c.Protocol)})
+	}
+	if c.SendsMic || c.MicBytesRx > 0 {
+		rows = append(rows, Row{Label: "Mic received", Value: formatBytes(c.MicBytesRx)})
+	}
+	return rows
 }
 
 func formatFooter(audioFmt, micFmt, codec string, bitrate int) string {
@@ -307,4 +371,66 @@ func emptyDash(s string) string {
 		return "—"
 	}
 	return s
+}
+
+func peakRows(snap Snapshot) []int {
+	var out []int
+	for _, card := range snap.Cards {
+		for _, row := range card.Rows {
+			if row.Label == "Peak" {
+				out = append(out, row.Peak)
+			}
+		}
+	}
+	return out
+}
+
+func overlayPeaks(snap Snapshot, levels []int) Snapshot {
+	cards := make([]Card, len(snap.Cards))
+	i := 0
+	for ci, card := range snap.Cards {
+		rows := append([]Row(nil), card.Rows...)
+		for ri := range rows {
+			if rows[ri].Label != "Peak" {
+				continue
+			}
+			if i < len(levels) {
+				rows[ri].Peak = levels[i]
+			}
+			i++
+		}
+		card.Rows = rows
+		cards[ci] = card
+	}
+	snap.Cards = cards
+	snap.PeakOnly = true
+	return snap
+}
+
+func clientPeakLevels(st clientState, p clientPeaks) []int {
+	var out []int
+	if st.PlaybackEnabled {
+		out = append(out, p.Peaks.Playback.Peak)
+	}
+	if st.MicEnabled {
+		out = append(out, p.Peaks.Mic.Peak)
+	}
+	return out
+}
+
+func serverPeakLevels(st serverState, statsDoc serverStats, p serverPeaks) []int {
+	out := []int{p.Peaks.Capture.Peak}
+	if st.MicEnabled || statsDoc.MicEnabled {
+		out = append(out, p.Peaks.Mic.Peak)
+	}
+	peakByAddr := map[string]int{}
+	for _, c := range p.Peaks.Clients {
+		if c.Audio {
+			peakByAddr[c.Addr] = c.Peak
+		}
+	}
+	for _, c := range statsDoc.Stats.Clients {
+		out = append(out, peakByAddr[c.Addr])
+	}
+	return out
 }

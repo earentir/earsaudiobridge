@@ -7,7 +7,6 @@ import (
 )
 
 // slot swaps one child when the settings structure changes.
-// The dashboard URL and poll dropdowns live outside it, so typing is kept.
 type slot struct {
 	widget.WidgetBase
 	child widget.Widget
@@ -26,15 +25,24 @@ func (s *slot) set(w widget.Widget) {
 		widget.UnmountTree(s.child)
 	}
 	s.child = w
-	if w != nil && s.IsMounted() && s.ctx != nil {
-		widget.MountTree(w, s.ctx)
+	if w != nil {
+		if ps, ok := w.(interface{ SetParent(widget.Widget) }); ok {
+			ps.SetParent(s)
+		}
+		if s.IsMounted() && s.ctx != nil {
+			widget.MountTree(w, s.ctx)
+		}
 	}
+	s.MarkNeedsLayout()
 	s.SetNeedsRedraw(true)
 }
 
 func (s *slot) Mount(ctx widget.Context) {
 	s.ctx = ctx
 	if s.child != nil {
+		if ps, ok := s.child.(interface{ SetParent(widget.Widget) }); ok {
+			ps.SetParent(s)
+		}
 		widget.MountTree(s.child, ctx)
 	}
 }
@@ -45,24 +53,31 @@ func (s *slot) Layout(ctx widget.Context, cons geometry.Constraints) geometry.Si
 	if s.child == nil {
 		return cons.Constrain(geometry.Sz(cons.MaxWidth, 0))
 	}
-	size := s.child.Layout(ctx, cons)
-	b := s.Bounds()
-	if bounds, ok := s.child.(interface{ SetBounds(geometry.Rect) }); ok {
-		bounds.SetBounds(geometry.NewRect(b.Min.X, b.Min.Y, size.Width, size.Height))
+	return widget.LayoutChild(s.child, ctx, cons)
+}
+
+func (s *slot) syncChildBounds() {
+	if s.child == nil {
+		return
 	}
-	return size
+	if setter, ok := s.child.(interface{ SetBounds(geometry.Rect) }); ok {
+		setter.SetBounds(s.Bounds())
+	}
 }
 
 func (s *slot) Draw(ctx widget.Context, canvas widget.Canvas) {
-	if s.child != nil {
-		s.child.Draw(ctx, canvas)
+	if s.child == nil {
+		return
 	}
+	s.syncChildBounds()
+	s.child.Draw(ctx, canvas)
 }
 
 func (s *slot) Event(ctx widget.Context, e event.Event) bool {
 	if s.child == nil {
 		return false
 	}
+	s.syncChildBounds()
 	return s.child.Event(ctx, e)
 }
 
