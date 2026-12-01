@@ -5,21 +5,6 @@ import (
 	"time"
 )
 
-// HandshakeLen is magic (4) + flags (1) + client send time (8).
-const HandshakeLen = 13
-
-// TimeInfo is included in Hello so the client can compute clock offset and RTT.
-type TimeInfo struct {
-	ClientSendNS int64 `json:"client_send_ns"`
-	ServerRecvNS int64 `json:"server_recv_ns"`
-	ServerSendNS int64 `json:"server_send_ns"`
-}
-
-// TimeAck is sent client -> server after Hello is received.
-type TimeAck struct {
-	ClientRecvNS int64 `json:"client_recv_ns"`
-}
-
 // ClockView is the synchronized clock relationship exposed to the web UI.
 type ClockView struct {
 	OffsetMS     float64 `json:"offset_ms"`      // server minus client (positive = server ahead)
@@ -44,6 +29,16 @@ func ParseHandshake(hs []byte) (flags byte, clientSendNS int64, ok bool) {
 		return 0, 0, false
 	}
 	return hs[4], int64(binary.BigEndian.Uint64(hs[5:])), true
+}
+
+// NewTimeAck is the TypeTimeSync payload after a TypeHello.
+func NewTimeAck(app string, clientRecv time.Time) TimeAck {
+	return TimeAck{
+		Protocol:     Protocol,
+		ProtocolMin:  ProtocolMin,
+		App:          app,
+		ClientRecvNS: clientRecv.UnixNano(),
+	}
 }
 
 // ComputeClockSync estimates clock offset and RTT from a four-point exchange.

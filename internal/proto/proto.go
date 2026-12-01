@@ -1,8 +1,11 @@
-// Package proto implements the tiny TCP framing used between server and client.
+// Package proto implements the TCP stream used between server and client.
+//
+// See protocol.md in the repository root for the normative description.
 //
 // Handshake: client sends magic (4) + flags (1) + client send time (8 BE unix ns).
-// Server replies with Hello (includes TimeInfo), client sends TypeTimeSync ack.
-// After that both sides exchange frames: [1 byte type][4 byte BE length][payload].
+// Server replies with Hello (TypeHello, includes TimeInfo). Client replies with
+// TypeTimeSync. After that both sides exchange frames:
+// [1 byte type][4 byte BE length][payload].
 //
 // TypeAudio and TypeMic payloads are prefixed with an 8-byte big-endian
 // send timestamp (sender local unix nanoseconds). Receivers correct latency
@@ -15,8 +18,17 @@ import (
 	"io"
 )
 
-// Magic is sent by the client immediately after connecting.
-const Magic = "ABR1"
+// Magic is the 4-byte stream identity. EAB = Ears Audio Bridge, 1 = this family.
+const Magic = "EAB1"
+
+// Protocol is the Hello / TimeAck version this binary speaks.
+const Protocol = 1
+
+// ProtocolMin is the oldest Hello / TimeAck version this binary will accept.
+const ProtocolMin = 1
+
+// HandshakeLen is magic (4) + flags (1) + client send time (8).
+const HandshakeLen = 13
 
 // Client capability flags.
 const (
@@ -26,22 +38,42 @@ const (
 
 // Frame types.
 const (
-	TypeHello    byte = 0 // server -> client, JSON stream parameters
+	TypeHello    byte = 0 // server -> client, JSON Hello (session start)
 	TypeAudio    byte = 1 // server -> client, PCM or encoded audio frame
 	TypeMic      byte = 2 // client -> server, raw s16le PCM
-	TypeReconfig byte = 3 // server -> client, JSON Hello with updated codec
-	TypeTimeSync byte = 4 // client -> server, clock sync ack (see clocksync.go)
+	TypeReconfig byte = 3 // server -> client, JSON Hello with updated codec (no Time)
+	TypeTimeSync byte = 4 // client -> server, JSON TimeAck
 )
 
 // MaxFrame is the largest accepted payload (1 s of 48 kHz stereo s16le is 192000 B).
 const MaxFrame = 1 << 20
 
-// Hello describes the PCM formats both directions use.
+// Hello is the server session announcement. Time is required on TypeHello and
+// omitted on TypeReconfig.
 type Hello struct {
-	Audio Format    `json:"audio"`
-	Mic   Format    `json:"mic"`
-	Codec CodecInfo `json:"codec"`
-	Time  *TimeInfo `json:"time,omitempty"` // present on initial connect only
+	Protocol    int       `json:"protocol"`
+	ProtocolMin int       `json:"protocol_min"`
+	App         string    `json:"app,omitempty"`
+	Role        string    `json:"role,omitempty"`
+	Audio       Format    `json:"audio"`
+	Mic         Format    `json:"mic"`
+	Codec       CodecInfo `json:"codec"`
+	Time        *TimeInfo `json:"time,omitempty"`
+}
+
+// TimeInfo is the first three timestamps of the clock exchange (unix nanoseconds).
+type TimeInfo struct {
+	ClientSendNS int64 `json:"client_send_ns"`
+	ServerRecvNS int64 `json:"server_recv_ns"`
+	ServerSendNS int64 `json:"server_send_ns"`
+}
+
+// TimeAck is the fourth timestamp plus the client's protocol identity.
+type TimeAck struct {
+	Protocol     int    `json:"protocol"`
+	ProtocolMin  int    `json:"protocol_min"`
+	App          string `json:"app,omitempty"`
+	ClientRecvNS int64  `json:"client_recv_ns"`
 }
 
 // CodecInfo describes compression on the server -> client audio stream.
@@ -54,6 +86,23 @@ type CodecInfo struct {
 type Format struct {
 	Rate     int `json:"rate"`
 	Channels int `json:"channels"`
+}
+
+// Compatible reports whether a peer's protocol range overlaps ours.
+func Compatible(peerProto, peerMin int) error {
+	if peerProto == 0 {
+		return fmt.Errorf("proto: missing protocol version")
+	}
+	if peerMin == 0 {
+		peerMin = peerProto
+	}
+	if Protocol < peerMin {
+		return fmt.Errorf("proto: we speak %d, peer requires >= %d", Protocol, peerMin)
+	}
+	if peerProto < ProtocolMin {
+		return fmt.Errorf("proto: peer speaks %d, we require >= %d", peerProto, ProtocolMin)
+	}
+	return nil
 }
 
 // WriteFrame writes one frame to w.
