@@ -3,28 +3,42 @@
 package main
 
 import (
-	"github.com/spf13/cobra"
+	"flag"
+	"os"
+	"path/filepath"
+	"runtime"
 
-	"github.com/earentir/audiobridge/internal/cli"
+	_ "github.com/earentir/audiobridge/internal/mainthread"
 	"github.com/earentir/audiobridge/internal/panel"
 )
 
 var appVersion = "0.1.0"
 
+func init() {
+	runtime.LockOSThread()
+}
+
 func main() {
-	var configFlag string
-	root := &cobra.Command{
-		Use:     "earsaudiobridge-gui",
-		Short:   "Ears Audio Bridge panel",
-		Version: appVersion,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			cfgPath, err := cli.ConfigPath(configFlag, "gui.yaml")
-			if err != nil {
-				return err
-			}
-			return panel.Run(cfgPath)
-		},
+	runtime.LockOSThread()
+
+	configFlag := flag.String("config", "gui.yaml", "panel config file (dashboard URL)")
+	showVersion := flag.Bool("version", false, "print version")
+	flag.Parse()
+	if *showVersion {
+		_, _ = os.Stdout.WriteString(appVersion + "\n")
+		return
 	}
-	root.Flags().StringVar(&configFlag, "config", "gui.yaml", "panel config file (dashboard URL)")
-	cli.Execute(root)
+
+	cfgPath := *configFlag
+	if cfgPath == "" {
+		cfgPath = "gui.yaml"
+	}
+	if !filepath.IsAbs(cfgPath) {
+		if wd, err := os.Getwd(); err == nil {
+			cfgPath = filepath.Join(wd, cfgPath)
+		}
+	}
+	if err := panel.Run(cfgPath); err != nil {
+		os.Exit(1)
+	}
 }
