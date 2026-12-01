@@ -18,8 +18,12 @@ import (
 	"io"
 )
 
-// Magic is the 4-byte stream identity. EAB = Ears Audio Bridge, 1 = this family.
-const Magic = "EAB1"
+// Magic is the 4-byte stream identity on the wire. Peers still on the last
+// release use ABR1; EAB1 is accepted on connect for forward migration.
+const Magic = "ABR1"
+
+// MagicEAB1 is the next family tag (see protocol.md); ParseHandshake accepts it.
+const MagicEAB1 = "EAB1"
 
 // Protocol is the Hello / TimeAck version this binary speaks.
 const Protocol = 1
@@ -91,7 +95,9 @@ type Format struct {
 // Compatible reports whether a peer's protocol range overlaps ours.
 func Compatible(peerProto, peerMin int) error {
 	if peerProto == 0 {
-		return fmt.Errorf("proto: missing protocol version")
+		// ABR1-era Hello/TimeAck omitted protocol; treat as 1.
+		peerProto = 1
+		peerMin = 1
 	}
 	if peerMin == 0 {
 		peerMin = peerProto

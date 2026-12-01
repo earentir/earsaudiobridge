@@ -25,7 +25,8 @@ func BuildHandshake(flags byte, clientSend time.Time) []byte {
 
 // ParseHandshake reads flags and client send time from the connect preamble.
 func ParseHandshake(hs []byte) (flags byte, clientSendNS int64, ok bool) {
-	if len(hs) < HandshakeLen || string(hs[:4]) != Magic {
+	m := string(hs[:4])
+	if len(hs) < HandshakeLen || (m != Magic && m != MagicEAB1) {
 		return 0, 0, false
 	}
 	return hs[4], int64(binary.BigEndian.Uint64(hs[5:])), true
