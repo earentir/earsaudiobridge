@@ -12,7 +12,7 @@ import (
 	"github.com/earentir/audiobridge/internal/panel"
 )
 
-var appVersion = "0.1.0"
+var appVersion = "0.1.1"
 
 func init() {
 	runtime.LockOSThread()
