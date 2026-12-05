@@ -20,8 +20,8 @@ HOSTOS   := $(shell $(GO) env GOOS)
 HOSTARCH := $(shell $(GO) env GOARCH)
 
 # Client runs everywhere; server has no macOS runtime support so it is not built there.
-CLIENT_PLATFORMS ?= linux/amd64 linux/arm64 windows/amd64 darwin/amd64 darwin/arm64
-SERVER_PLATFORMS ?= linux/amd64 linux/arm64 windows/amd64
+CLIENT_PLATFORMS ?= linux/amd64 linux/arm64 darwin/arm64
+SERVER_PLATFORMS ?= linux/amd64 linux/arm64
 ALL_PLATFORMS    := $(sort $(CLIENT_PLATFORMS) $(SERVER_PLATFORMS))
 
 # Primary release names (no OS/arch suffix):
@@ -30,7 +30,7 @@ ALL_PLATFORMS    := $(sort $(CLIENT_PLATFORMS) $(SERVER_PLATFORMS))
 # Other platforms -> builds/<cmd>_<os>_<arch>[.exe]
 exe            = $(if $(filter windows,$(1)),.exe,)
 binpath_suffix = $(BINDIR)/$(1)_$(subst /,_,$(2))$(call exe,$(firstword $(subst /, ,$(2))))
-binpath        = $(if $(filter linux/amd64,$(2)),$(BINDIR)/$(1),$(if $(filter windows/amd64,$(2)),$(BINDIR)/$(1).exe,$(call binpath_suffix,$(1),$(2))))
+binpath        = $(if $(filter darwin/arm64,$(2)),$(BINDIR)/$(1)_darwin,$(if $(filter linux/amd64,$(2)),$(BINDIR)/$(1),$(if $(filter windows/amd64,$(2)),$(BINDIR)/$(1).exe,$(call binpath_suffix,$(1),$(2)))))
 
 platforms_for_comp = $(if $(filter server,$(1)),$(SERVER_PLATFORMS),$(CLIENT_PLATFORMS))
 
@@ -91,6 +91,11 @@ $(BINDIR)/earsaudiobridge-client.exe: FORCE
 $(BINDIR)/earsaudiobridge-gui.exe: FORCE
 	@mkdir -p $(BINDIR)
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) build $(BUILDFLAGS) -ldflags '$(LDFLAGS_WINDOWS)' -o $@ ./cmd/earsaudiobridge-gui
+
+# macOS arm64: builds/<cmd>_darwin
+$(BINDIR)/%_darwin: FORCE
+	@mkdir -p $(BINDIR)
+	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 $(GO) build $(BUILDFLAGS) -ldflags '$(LDFLAGS)' -o $@ ./cmd/$(notdir $*)
 
 # Other platforms: builds/<cmd>_<os>_<arch>[.exe]
 $(BINDIR)/%: FORCE
