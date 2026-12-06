@@ -9,7 +9,7 @@ import (
 	"github.com/earentir/audiobridge/internal/clientapp"
 )
 
-var appVersion = "0.1.148"
+var appVersion = "0.1.149"
 
 func main() {
 	var configFlag string
