@@ -71,18 +71,32 @@ type player struct {
 	rem    []byte
 	mu     sync.Mutex
 	closed bool
+	wait   *time.Timer
 }
 
 // Read implements io.Reader for oto.
 func (p *player) Read(b []byte) (int, error) {
 	if len(p.rem) == 0 {
+		// Reuse one timer: time.After allocates on every call from the
+		// real-time audio thread, adding GC pressure.
+		if p.wait == nil {
+			p.wait = time.NewTimer(20 * time.Millisecond)
+		} else {
+			p.wait.Reset(20 * time.Millisecond)
+		}
 		select {
 		case buf, ok := <-p.frames:
+			if !p.wait.Stop() {
+				select {
+				case <-p.wait.C:
+				default:
+				}
+			}
 			if !ok {
 				return 0, io.EOF
 			}
 			p.rem = buf
-		case <-time.After(20 * time.Millisecond):
+		case <-p.wait.C:
 			// Underrun: feed silence so oto keeps the stream alive.
 			n := len(b)
 			if n > 3840 {
