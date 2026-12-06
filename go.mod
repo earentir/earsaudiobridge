@@ -20,10 +20,10 @@ require (
 
 require (
 	github.com/coregx/signals v0.1.1 // indirect
-	github.com/ebitengine/purego v0.8.0 // indirect
+	github.com/ebitengine/purego v0.8.0
 	github.com/go-webgpu/goffi v0.6.8 // indirect
 	github.com/go-webgpu/webgpu v0.5.5 // indirect
-	github.com/godbus/dbus/v5 v5.2.2 // indirect
+	github.com/godbus/dbus/v5 v5.2.2
 	github.com/gogpu/gputypes v0.8.2 // indirect
 	github.com/gogpu/naga v0.21.5 // indirect
 	github.com/gogpu/wgpu v0.34.10 // indirect
