@@ -20,6 +20,7 @@ import (
 	"github.com/earentir/audiobridge/internal/config"
 	"github.com/earentir/audiobridge/internal/procmon"
 	"github.com/earentir/audiobridge/internal/proto"
+	"github.com/earentir/audiobridge/internal/sched"
 	"github.com/earentir/audiobridge/internal/stats"
 )
 
@@ -165,6 +166,7 @@ func (a *App) triggerReconnect() {
 }
 
 func (a *App) runSession(ctx context.Context) error {
+	defer sched.Boost()()
 	conn, err := net.Dial("tcp", a.cfg.Server)
 	if err != nil {
 		return err

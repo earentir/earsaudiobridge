@@ -18,6 +18,7 @@ import (
 	"github.com/earentir/audiobridge/internal/config"
 	"github.com/earentir/audiobridge/internal/procmon"
 	"github.com/earentir/audiobridge/internal/proto"
+	"github.com/earentir/audiobridge/internal/sched"
 	"github.com/earentir/audiobridge/internal/stats"
 )
 
@@ -372,6 +373,7 @@ func (s *Server) stopCaptureLocked() {
 }
 
 func (s *Server) pump(r io.Reader, frameBytes int) {
+	defer sched.Boost()()
 	var pendingPCM []byte
 	for {
 		buf := make([]byte, frameBytes)

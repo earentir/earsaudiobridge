@@ -19,6 +19,7 @@ import (
 	"github.com/moutend/go-wca/pkg/wca"
 
 	"github.com/earentir/audiobridge/internal/audio"
+	"github.com/earentir/audiobridge/internal/sched"
 )
 
 // Available reports whether the native backend is compiled in.
@@ -149,8 +150,7 @@ func NewRecorder(device string, f audio.Format, loopback bool) (io.ReadCloser, f
 	ready := make(chan error, 1)
 	go func() {
 		defer close(s.done)
-		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
+		defer sched.Boost()()
 		r.loop(device, f, loopback, s.stop, ready)
 	}()
 	if err := <-ready; err != nil {
@@ -296,8 +296,7 @@ func NewPlayer(device string, f audio.Format, latencyMS int) (io.WriteCloser, fu
 	ready := make(chan error, 1)
 	go func() {
 		defer close(s.done)
-		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
+		defer sched.Boost()()
 		p.loop(device, f, s.stop, ready)
 	}()
 	if err := <-ready; err != nil {
